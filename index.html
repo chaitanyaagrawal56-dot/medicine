@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Medicine Inventory with PDF Import</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0; padding: 0;
+      background: #f4f6f8;
+    }
+    header {
+      background: #4CAF50;
+      color: white;
+      padding: 1rem;
+      text-align: center;
+    }
+    #searchBar {
+      width: 90%;
+      padding: 0.5rem;
+      font-size: 1rem;
+      margin: 1rem auto 0.5rem auto;
+      display: block;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+    }
+    #categoryFilter {
+      width: 90%;
+      padding: 0.5rem;
+      font-size: 1rem;
+      margin: 0 auto 1rem auto;
+      display: block;
+      border-radius: 5px;
+      border: 1px solid #ccc;
+    }
+    #medicineList {
+      max-width: 600px;
+      margin: auto;
+      background: white;
+      border-radius: 6px;
+      padding: 1rem;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      min-height: 200px;
+    }
+    .medicine-item {
+      border-bottom: 1px solid #eee;
+      padding: 0.5rem 0;
+    }
+    .medicine-item:last-child {
+      border-bottom: none;
+    }
+    .medicine-name {
+      font-weight: bold;
+      font-size: 1.1rem;
+    }
+    .medicine-details {
+      font-size: 0.9rem;
+      color: #555;
+    }
+    #addBtn, #pdfImportBtn {
+      display: inline-block;
+      margin: 1rem 0.5rem;
+      padding: 0.7rem 2rem;
+      background: #4CAF50;
+      color: white;
+      font-size: 1.1rem;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      text-decoration: none;
+      text-align: center;
+    }
+    #fileInput {
+      display: none;
+    }
+    #buttonsWrapper {
+      text-align: center;
+      margin-bottom: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <header><h1>Medicine Inventory</h1></header>
+
+  <input type="text" id="searchBar" placeholder="Search medicines..." />
+  <select id="categoryFilter">
+    <option value="all">All Categories</option>
+  </select>
+
+  <div id="buttonsWrapper">
+    <a href="add.html" id="addBtn">+ Add Medicine</a>
+    <button id="pdfImportBtn">Import from PDF</button>
+    <input type="file" id="fileInput" accept="application/pdf" />
+  </div>
+
+  <div id="medicineList"></div>
+
+  <!-- PDF.js CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.min.js"></script>
+  <script>
+    // Configure PDF.js worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.worker.min.js';
+
+    let medicines = JSON.parse(localStorage.getItem('medicines') || '[]');
+
+    const searchBar = document.getElementById('searchBar');
+    const categoryFilter = document.getElementById('categoryFilter');
+    const medicineList = document.getElementById('medicineList');
+    const pdfImportBtn = document.getElementById('pdfImportBtn');
+    const fileInput = document.getElementById('fileInput');
+
+    function getCategories() {
+      const cats = medicines.map(m => m.category).filter(c => c);
+      return [...new Set(cats)].sort();
+    }
+
+    function populateCategories() {
+      const cats = getCategories();
+      categoryFilter.innerHTML = '<option value="all">All Categories</option>';
+      cats.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat;
+        opt.textContent = cat;
+        categoryFilter.appendChild(opt);
+      });
+    }
+
+    function renderList() {
+      const searchTerm = searchBar.value.toLowerCase();
+      const selectedCat = categoryFilter.value;
+
+      medicineList.innerHTML = '';
+
+      let filtered = medicines.filter(m => {
+        const matchesSearch = m.name.toLowerCase().includes(searchTerm);
+        const matchesCat = selectedCat === 'all' || m.category === selectedCat;
+        return matchesSearch && matchesCat;
+      });
+
+      if(filtered.length === 0){
+        medicineList.innerHTML = '<p style="text-align:center; color:#777;">No medicines found.</p>';
+        return;
+      }
+
+      filtered.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'medicine-item';
+        div.innerHTML = `
+          <div class="medicine-name">${m.name}</div>
+          <div class="medicine-details">
+            Category: ${m.category || 'N/A'}<br/>
+            Location: ${m.location || 'N/A'}<br/>
+            Expiry: ${m.expiry || 'N/A'}
+          </div>
+        `;
+        medicineList.appendChild(div);
+      });
+    }
+
+    function parsePDFText(text) {
+      // Simple parser: expects lines like "Name, Category, Location, Expiry"
+      // We split lines and create medicine objects
+      const lines = text.split('\n').map(line => line.trim()).filter(line => line.length > 3);
+      let newMeds = [];
+      lines.forEach(line => {
+        const parts = line.split(',');
+        if(parts.length >= 1){
+          newMeds.push({
+            name: parts[0].trim(),
+            category: parts[1] ? parts[1].trim() : '',
+            location: parts[2] ? parts[2].trim() : '',
+            expiry: parts[3] ? parts[3].trim() : ''
+          });
+        }
+      });
+      return newMeds;
+    }
+
+    async function processPDF(file) {
+      const typedarray = new Uint8Array(await file.arrayBuffer());
+      const pdf = await pdfjsLib.getDocument(typedarray).promise;
+      let fullText = '';
+
+      for(let i=1; i<=pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items.map(item => item.str).join(' ');
+        fullText += pageText + '\n';
+      }
+
+      return fullText;
+    }
+
+    pdfImportBtn.addEventListener('click', () => {
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if(!file) return;
+
+      if(file.type !== 'application/pdf'){
+        alert('Please upload a valid PDF file.');
+        return;
+      }
+
+      pdfImportBtn.textContent = 'Importing... Please wait';
+      try {
+        const text = await processPDF(file);
+        const importedMeds = parsePDFText(text);
+
+        if(importedMeds.length === 0) {
+          alert('No valid medicine data found in PDF.');
+        } else {
+          // Merge imported medicines into existing list (avoid duplicates by name)
+          importedMeds.forEach(newMed => {
+            if(!medicines.some(m => m.name.toLowerCase() === newMed.name.toLowerCase())){
+              medicines.push(newMed);
+            }
+          });
+
+          localStorage.setItem('medicines', JSON.stringify(medicines));
+          populateCategories();
+          renderList();
+          alert(`${importedMeds.length} medicines imported from PDF.`);
+        }
+      } catch(err) {
+        alert('Error reading PDF: ' + err.message);
+      }
+      pdfImportBtn.textContent = 'Import from PDF';
+      fileInput.value = '';
+    });
+
+    // Init
+    populateCategories();
+    renderList();
+
+    // Event listeners
+    searchBar.addEventListener('input', renderList);
+    categoryFilter.addEventListener('change', renderList);
+
+  </script>
+</body>
+</html>
